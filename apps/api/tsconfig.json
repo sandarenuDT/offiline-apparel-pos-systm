@@ -1,13 +1,11 @@
 {
+  "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2022",
+    "outDir": "dist",
+    "rootDir": "src",
     "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "strict": true,
-    "esModuleInterop": true,
-    "skipLibCheck": true,
-    "types": ["node"],
-    "outDir": "dist"
+    "moduleResolution": "NodeNext"
   },
-  "include": ["src", "drizzle.config.ts"]
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts", "src/tests"]
 }

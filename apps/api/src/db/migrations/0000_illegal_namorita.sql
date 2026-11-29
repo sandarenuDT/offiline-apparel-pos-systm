@@ -1,11 +1,11 @@
-CREATE TABLE "categories" (
+CREATE TABLE IF NOT EXISTS "categories" (
 	"id" integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "categories_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 START WITH 1 CACHE 1),
 	"name" text NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "categories_name_unique" UNIQUE("name")
 );
 --> statement-breakpoint
-CREATE TABLE "customers" (
+CREATE TABLE IF NOT EXISTS "customers" (
 	"id" integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "customers_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 START WITH 1 CACHE 1),
 	"name" text NOT NULL,
 	"phone" text,
@@ -15,7 +15,7 @@ CREATE TABLE "customers" (
 	CONSTRAINT "customers_phone_unique" UNIQUE("phone")
 );
 --> statement-breakpoint
-CREATE TABLE "devices" (
+CREATE TABLE IF NOT EXISTS "devices" (
 	"id" integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "devices_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 START WITH 1 CACHE 1),
 	"store_id" integer NOT NULL,
 	"code" text NOT NULL,
@@ -26,7 +26,7 @@ CREATE TABLE "devices" (
 	CONSTRAINT "uq_device_store" UNIQUE("id","store_id")
 );
 --> statement-breakpoint
-CREATE TABLE "loyalty_ledger" (
+CREATE TABLE IF NOT EXISTS "loyalty_ledger" (
 	"id" bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "loyalty_ledger_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"customer_id" integer NOT NULL,
 	"points_change" integer NOT NULL,
@@ -38,7 +38,7 @@ CREATE TABLE "loyalty_ledger" (
 	CONSTRAINT "chk_loyalty_points" CHECK ("loyalty_ledger"."points_change" <> 0)
 );
 --> statement-breakpoint
-CREATE TABLE "payments" (
+CREATE TABLE IF NOT EXISTS "payments" (
 	"id" bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "payments_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"receipt_id" bigint NOT NULL,
 	"method" text NOT NULL,
@@ -62,7 +62,7 @@ CREATE TABLE "payments" (
 	CONSTRAINT "chk_payment_change" CHECK ("payments"."change_cents" IS NULL OR "payments"."change_cents" >= 0)
 );
 --> statement-breakpoint
-CREATE TABLE "product_variants" (
+CREATE TABLE IF NOT EXISTS "product_variants" (
 	"id" integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "product_variants_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 START WITH 1 CACHE 1),
 	"product_id" integer NOT NULL,
 	"sku" text NOT NULL,
@@ -82,7 +82,7 @@ CREATE TABLE "product_variants" (
 	CONSTRAINT "chk_variant_reorder" CHECK ("product_variants"."reorder_level" >= 0)
 );
 --> statement-breakpoint
-CREATE TABLE "products" (
+CREATE TABLE IF NOT EXISTS "products" (
 	"id" integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "products_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 START WITH 1 CACHE 1),
 	"category_id" integer,
 	"name" text NOT NULL,
@@ -95,7 +95,7 @@ CREATE TABLE "products" (
 	CONSTRAINT "chk_product_base_price" CHECK ("products"."base_price_cents" >= 0)
 );
 --> statement-breakpoint
-CREATE TABLE "promotions" (
+CREATE TABLE IF NOT EXISTS "promotions" (
 	"id" integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "promotions_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 START WITH 1 CACHE 1),
 	"name" text NOT NULL,
 	"type" text NOT NULL,
@@ -109,7 +109,7 @@ CREATE TABLE "promotions" (
 	CONSTRAINT "chk_promotion_window" CHECK ("promotions"."starts_at" IS NULL OR "promotions"."ends_at" IS NULL OR "promotions"."ends_at" > "promotions"."starts_at")
 );
 --> statement-breakpoint
-CREATE TABLE "receipt_items" (
+CREATE TABLE IF NOT EXISTS "receipt_items" (
 	"id" bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "receipt_items_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"receipt_id" bigint NOT NULL,
 	"variant_id" integer NOT NULL,
@@ -133,7 +133,7 @@ CREATE TABLE "receipt_items" (
 	CONSTRAINT "chk_receipt_item_returned" CHECK ("receipt_items"."qty_returned" >= 0 AND "receipt_items"."qty_returned" <= "receipt_items"."qty")
 );
 --> statement-breakpoint
-CREATE TABLE "receipts" (
+CREATE TABLE IF NOT EXISTS "receipts" (
 	"id" bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "receipts_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"op_id" uuid NOT NULL,
 	"receipt_uuid" uuid NOT NULL,
@@ -173,7 +173,7 @@ CREATE TABLE "receipts" (
 	CONSTRAINT "chk_receipt_status" CHECK ("receipts"."status" IN ('completed', 'voided'))
 );
 --> statement-breakpoint
-CREATE TABLE "return_items" (
+CREATE TABLE IF NOT EXISTS "return_items" (
 	"id" bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "return_items_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"return_id" bigint NOT NULL,
 	"receipt_item_id" bigint NOT NULL,
@@ -186,7 +186,7 @@ CREATE TABLE "return_items" (
 	CONSTRAINT "chk_return_item_refund" CHECK ("return_items"."refund_cents" >= 0)
 );
 --> statement-breakpoint
-CREATE TABLE "returns" (
+CREATE TABLE IF NOT EXISTS "returns" (
 	"id" bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "returns_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"op_id" uuid NOT NULL,
 	"return_uuid" uuid NOT NULL,
@@ -208,7 +208,7 @@ CREATE TABLE "returns" (
 	CONSTRAINT "chk_return_refund" CHECK ("returns"."refund_cents" >= 0)
 );
 --> statement-breakpoint
-CREATE TABLE "stock_levels" (
+CREATE TABLE IF NOT EXISTS "stock_levels" (
 	"store_id" integer NOT NULL,
 	"variant_id" integer NOT NULL,
 	"qty_on_hand" integer DEFAULT 0 NOT NULL,
@@ -216,7 +216,7 @@ CREATE TABLE "stock_levels" (
 	CONSTRAINT "stock_levels_store_id_variant_id_pk" PRIMARY KEY("store_id","variant_id")
 );
 --> statement-breakpoint
-CREATE TABLE "stock_movements" (
+CREATE TABLE IF NOT EXISTS "stock_movements" (
 	"id" bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "stock_movements_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
 	"movement_uuid" uuid NOT NULL,
 	"op_id" uuid,
@@ -242,7 +242,7 @@ CREATE TABLE "stock_movements" (
     ELSE true END)
 );
 --> statement-breakpoint
-CREATE TABLE "stores" (
+CREATE TABLE IF NOT EXISTS "stores" (
 	"id" integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "stores_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 START WITH 1 CACHE 1),
 	"code" text NOT NULL,
 	"name" text NOT NULL,
@@ -254,7 +254,7 @@ CREATE TABLE "stores" (
 	CONSTRAINT "chk_store_tax_rate" CHECK ("stores"."tax_rate_bp" BETWEEN 0 AND 10000)
 );
 --> statement-breakpoint
-CREATE TABLE "sync_operations" (
+CREATE TABLE IF NOT EXISTS "sync_operations" (
 	"op_id" uuid PRIMARY KEY NOT NULL,
 	"device_id" integer NOT NULL,
 	"device_seq" bigint NOT NULL,
@@ -267,53 +267,188 @@ CREATE TABLE "sync_operations" (
 	CONSTRAINT "chk_sync_op_type" CHECK ("sync_operations"."op_type" IN ('sale', 'return'))
 );
 --> statement-breakpoint
-ALTER TABLE "devices" ADD CONSTRAINT "devices_store_id_stores_id_fk" FOREIGN KEY ("store_id") REFERENCES "public"."stores"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "loyalty_ledger" ADD CONSTRAINT "loyalty_ledger_customer_id_customers_id_fk" FOREIGN KEY ("customer_id") REFERENCES "public"."customers"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "payments" ADD CONSTRAINT "payments_receipt_id_receipts_id_fk" FOREIGN KEY ("receipt_id") REFERENCES "public"."receipts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "product_variants" ADD CONSTRAINT "product_variants_product_id_products_id_fk" FOREIGN KEY ("product_id") REFERENCES "public"."products"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "products" ADD CONSTRAINT "products_category_id_categories_id_fk" FOREIGN KEY ("category_id") REFERENCES "public"."categories"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "promotions" ADD CONSTRAINT "promotions_store_id_stores_id_fk" FOREIGN KEY ("store_id") REFERENCES "public"."stores"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "receipt_items" ADD CONSTRAINT "receipt_items_receipt_id_receipts_id_fk" FOREIGN KEY ("receipt_id") REFERENCES "public"."receipts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "receipt_items" ADD CONSTRAINT "receipt_items_variant_id_product_variants_id_fk" FOREIGN KEY ("variant_id") REFERENCES "public"."product_variants"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "receipt_items" ADD CONSTRAINT "receipt_items_promotion_id_promotions_id_fk" FOREIGN KEY ("promotion_id") REFERENCES "public"."promotions"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "receipts" ADD CONSTRAINT "receipts_op_id_sync_operations_op_id_fk" FOREIGN KEY ("op_id") REFERENCES "public"."sync_operations"("op_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "receipts" ADD CONSTRAINT "receipts_store_id_stores_id_fk" FOREIGN KEY ("store_id") REFERENCES "public"."stores"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "receipts" ADD CONSTRAINT "receipts_customer_id_customers_id_fk" FOREIGN KEY ("customer_id") REFERENCES "public"."customers"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "receipts" ADD CONSTRAINT "fk_receipt_device_store" FOREIGN KEY ("device_id","store_id") REFERENCES "public"."devices"("id","store_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "return_items" ADD CONSTRAINT "return_items_return_id_returns_id_fk" FOREIGN KEY ("return_id") REFERENCES "public"."returns"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "return_items" ADD CONSTRAINT "return_items_receipt_item_id_receipt_items_id_fk" FOREIGN KEY ("receipt_item_id") REFERENCES "public"."receipt_items"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "return_items" ADD CONSTRAINT "return_items_variant_id_product_variants_id_fk" FOREIGN KEY ("variant_id") REFERENCES "public"."product_variants"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "returns" ADD CONSTRAINT "returns_op_id_sync_operations_op_id_fk" FOREIGN KEY ("op_id") REFERENCES "public"."sync_operations"("op_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "returns" ADD CONSTRAINT "returns_receipt_id_receipts_id_fk" FOREIGN KEY ("receipt_id") REFERENCES "public"."receipts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "returns" ADD CONSTRAINT "returns_store_id_stores_id_fk" FOREIGN KEY ("store_id") REFERENCES "public"."stores"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "returns" ADD CONSTRAINT "fk_return_device_store" FOREIGN KEY ("device_id","store_id") REFERENCES "public"."devices"("id","store_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "stock_levels" ADD CONSTRAINT "stock_levels_store_id_stores_id_fk" FOREIGN KEY ("store_id") REFERENCES "public"."stores"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "stock_levels" ADD CONSTRAINT "stock_levels_variant_id_product_variants_id_fk" FOREIGN KEY ("variant_id") REFERENCES "public"."product_variants"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "stock_movements" ADD CONSTRAINT "stock_movements_op_id_sync_operations_op_id_fk" FOREIGN KEY ("op_id") REFERENCES "public"."sync_operations"("op_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "stock_movements" ADD CONSTRAINT "stock_movements_store_id_stores_id_fk" FOREIGN KEY ("store_id") REFERENCES "public"."stores"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "stock_movements" ADD CONSTRAINT "stock_movements_variant_id_product_variants_id_fk" FOREIGN KEY ("variant_id") REFERENCES "public"."product_variants"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "stock_movements" ADD CONSTRAINT "fk_mov_device_store" FOREIGN KEY ("device_id","store_id") REFERENCES "public"."devices"("id","store_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "sync_operations" ADD CONSTRAINT "sync_operations_device_id_devices_id_fk" FOREIGN KEY ("device_id") REFERENCES "public"."devices"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-CREATE UNIQUE INDEX "uq_customers_email_lower" ON "customers" USING btree (lower("email"));--> statement-breakpoint
-CREATE INDEX "idx_devices_store" ON "devices" USING btree ("store_id");--> statement-breakpoint
-CREATE INDEX "idx_loyalty_customer" ON "loyalty_ledger" USING btree ("customer_id");--> statement-breakpoint
-CREATE INDEX "idx_payments_receipt" ON "payments" USING btree ("receipt_id");--> statement-breakpoint
-CREATE INDEX "idx_variants_updated" ON "product_variants" USING btree ("updated_at");--> statement-breakpoint
-CREATE INDEX "idx_variants_product" ON "product_variants" USING btree ("product_id");--> statement-breakpoint
-CREATE INDEX "idx_products_updated" ON "products" USING btree ("updated_at");--> statement-breakpoint
-CREATE INDEX "idx_products_category" ON "products" USING btree ("category_id");--> statement-breakpoint
-CREATE INDEX "idx_promotions_store" ON "promotions" USING btree ("store_id");--> statement-breakpoint
-CREATE INDEX "idx_promotions_updated" ON "promotions" USING btree ("updated_at");--> statement-breakpoint
-CREATE INDEX "idx_items_receipt" ON "receipt_items" USING btree ("receipt_id");--> statement-breakpoint
-CREATE INDEX "idx_items_variant" ON "receipt_items" USING btree ("variant_id");--> statement-breakpoint
-CREATE INDEX "idx_receipts_store_date" ON "receipts" USING btree ("store_id","created_at_device");--> statement-breakpoint
-CREATE INDEX "idx_receipts_device" ON "receipts" USING btree ("device_id");--> statement-breakpoint
-CREATE INDEX "idx_receipts_customer" ON "receipts" USING btree ("customer_id");--> statement-breakpoint
-CREATE INDEX "idx_return_items_receipt_item" ON "return_items" USING btree ("receipt_item_id");--> statement-breakpoint
-CREATE INDEX "idx_returns_receipt" ON "returns" USING btree ("receipt_id");--> statement-breakpoint
-CREATE INDEX "idx_returns_store_date" ON "returns" USING btree ("store_id","created_at_device");--> statement-breakpoint
-CREATE INDEX "idx_levels_variant" ON "stock_levels" USING btree ("variant_id");--> statement-breakpoint
-CREATE INDEX "idx_mov_store_variant" ON "stock_movements" USING btree ("store_id","variant_id");--> statement-breakpoint
-CREATE INDEX "idx_mov_occurred" ON "stock_movements" USING btree ("occurred_at");--> statement-breakpoint
-CREATE INDEX "idx_sync_device" ON "sync_operations" USING btree ("device_id");--> statement-breakpoint
-CREATE INDEX "idx_sync_applied" ON "sync_operations" USING btree ("applied_at");
+DO $$ BEGIN
+ ALTER TABLE "devices" ADD CONSTRAINT "devices_store_id_stores_id_fk" FOREIGN KEY ("store_id") REFERENCES "public"."stores"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "loyalty_ledger" ADD CONSTRAINT "loyalty_ledger_customer_id_customers_id_fk" FOREIGN KEY ("customer_id") REFERENCES "public"."customers"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "payments" ADD CONSTRAINT "payments_receipt_id_receipts_id_fk" FOREIGN KEY ("receipt_id") REFERENCES "public"."receipts"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "product_variants" ADD CONSTRAINT "product_variants_product_id_products_id_fk" FOREIGN KEY ("product_id") REFERENCES "public"."products"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "products" ADD CONSTRAINT "products_category_id_categories_id_fk" FOREIGN KEY ("category_id") REFERENCES "public"."categories"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "promotions" ADD CONSTRAINT "promotions_store_id_stores_id_fk" FOREIGN KEY ("store_id") REFERENCES "public"."stores"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "receipt_items" ADD CONSTRAINT "receipt_items_receipt_id_receipts_id_fk" FOREIGN KEY ("receipt_id") REFERENCES "public"."receipts"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "receipt_items" ADD CONSTRAINT "receipt_items_variant_id_product_variants_id_fk" FOREIGN KEY ("variant_id") REFERENCES "public"."product_variants"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "receipt_items" ADD CONSTRAINT "receipt_items_promotion_id_promotions_id_fk" FOREIGN KEY ("promotion_id") REFERENCES "public"."promotions"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "receipts" ADD CONSTRAINT "receipts_op_id_sync_operations_op_id_fk" FOREIGN KEY ("op_id") REFERENCES "public"."sync_operations"("op_id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "receipts" ADD CONSTRAINT "receipts_store_id_stores_id_fk" FOREIGN KEY ("store_id") REFERENCES "public"."stores"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "receipts" ADD CONSTRAINT "receipts_customer_id_customers_id_fk" FOREIGN KEY ("customer_id") REFERENCES "public"."customers"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "receipts" ADD CONSTRAINT "fk_receipt_device_store" FOREIGN KEY ("device_id","store_id") REFERENCES "public"."devices"("id","store_id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "return_items" ADD CONSTRAINT "return_items_return_id_returns_id_fk" FOREIGN KEY ("return_id") REFERENCES "public"."returns"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "return_items" ADD CONSTRAINT "return_items_receipt_item_id_receipt_items_id_fk" FOREIGN KEY ("receipt_item_id") REFERENCES "public"."receipt_items"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "return_items" ADD CONSTRAINT "return_items_variant_id_product_variants_id_fk" FOREIGN KEY ("variant_id") REFERENCES "public"."product_variants"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "returns" ADD CONSTRAINT "returns_op_id_sync_operations_op_id_fk" FOREIGN KEY ("op_id") REFERENCES "public"."sync_operations"("op_id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "returns" ADD CONSTRAINT "returns_receipt_id_receipts_id_fk" FOREIGN KEY ("receipt_id") REFERENCES "public"."receipts"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "returns" ADD CONSTRAINT "returns_store_id_stores_id_fk" FOREIGN KEY ("store_id") REFERENCES "public"."stores"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "returns" ADD CONSTRAINT "fk_return_device_store" FOREIGN KEY ("device_id","store_id") REFERENCES "public"."devices"("id","store_id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "stock_levels" ADD CONSTRAINT "stock_levels_store_id_stores_id_fk" FOREIGN KEY ("store_id") REFERENCES "public"."stores"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "stock_levels" ADD CONSTRAINT "stock_levels_variant_id_product_variants_id_fk" FOREIGN KEY ("variant_id") REFERENCES "public"."product_variants"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "stock_movements" ADD CONSTRAINT "stock_movements_op_id_sync_operations_op_id_fk" FOREIGN KEY ("op_id") REFERENCES "public"."sync_operations"("op_id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "stock_movements" ADD CONSTRAINT "stock_movements_store_id_stores_id_fk" FOREIGN KEY ("store_id") REFERENCES "public"."stores"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "stock_movements" ADD CONSTRAINT "stock_movements_variant_id_product_variants_id_fk" FOREIGN KEY ("variant_id") REFERENCES "public"."product_variants"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "stock_movements" ADD CONSTRAINT "fk_mov_device_store" FOREIGN KEY ("device_id","store_id") REFERENCES "public"."devices"("id","store_id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+DO $$ BEGIN
+ ALTER TABLE "sync_operations" ADD CONSTRAINT "sync_operations_device_id_devices_id_fk" FOREIGN KEY ("device_id") REFERENCES "public"."devices"("id") ON DELETE no action ON UPDATE no action;
+EXCEPTION
+ WHEN duplicate_object THEN null;
+END $$;
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_customers_email_lower" ON "customers" USING btree (lower("email"));--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_devices_store" ON "devices" USING btree ("store_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_loyalty_customer" ON "loyalty_ledger" USING btree ("customer_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_payments_receipt" ON "payments" USING btree ("receipt_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_variants_updated" ON "product_variants" USING btree ("updated_at");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_variants_product" ON "product_variants" USING btree ("product_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_products_updated" ON "products" USING btree ("updated_at");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_products_category" ON "products" USING btree ("category_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_promotions_store" ON "promotions" USING btree ("store_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_promotions_updated" ON "promotions" USING btree ("updated_at");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_items_receipt" ON "receipt_items" USING btree ("receipt_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_items_variant" ON "receipt_items" USING btree ("variant_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_receipts_store_date" ON "receipts" USING btree ("store_id","created_at_device");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_receipts_device" ON "receipts" USING btree ("device_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_receipts_customer" ON "receipts" USING btree ("customer_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_return_items_receipt_item" ON "return_items" USING btree ("receipt_item_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_returns_receipt" ON "returns" USING btree ("receipt_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_returns_store_date" ON "returns" USING btree ("store_id","created_at_device");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_levels_variant" ON "stock_levels" USING btree ("variant_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_mov_store_variant" ON "stock_movements" USING btree ("store_id","variant_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_mov_occurred" ON "stock_movements" USING btree ("occurred_at");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_sync_device" ON "sync_operations" USING btree ("device_id");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "idx_sync_applied" ON "sync_operations" USING btree ("applied_at");
