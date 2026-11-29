@@ -1,0 +1,8 @@
+{
+  "name": "darimac-pos",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ]
+}

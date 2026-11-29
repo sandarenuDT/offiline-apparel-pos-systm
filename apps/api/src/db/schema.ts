@@ -35,6 +35,35 @@ export const devices = pgTable('devices', {
   unique('uq_device_store').on(t.id, t.storeId),
 ]);
 
+export const employees = pgTable('employees', {
+  id: id(),
+  storeId: integer('store_id').notNull().references(() => stores.id),
+  username: text('username').notNull(),
+  displayName: text('display_name').notNull(),
+  passwordSalt: char('password_salt', { length: 32 }).notNull(),
+  passwordHash: char('password_hash', { length: 64 }).notNull(),
+  role: text('role').notNull(),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: ts('created_at').notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('uq_employees_store_username').on(t.storeId, sql`lower(${t.username})`),
+  check('chk_employees_role', sql`${t.role} IN ('admin', 'cashier')`),
+  index('idx_employees_store').on(t.storeId),
+]);
+
+export const employeeSessions = pgTable('employee_sessions', {
+  id: uuid('id').primaryKey(),
+  employeeId: integer('employee_id').notNull().references(() => employees.id),
+  deviceId: integer('device_id').notNull().references(() => devices.id),
+  tokenHash: char('token_hash', { length: 64 }).notNull().unique(),
+  expiresAt: ts('expires_at').notNull(),
+  revokedAt: ts('revoked_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+}, (t) => [
+  index('idx_employee_sessions_employee').on(t.employeeId),
+  index('idx_employee_sessions_expiry').on(t.expiresAt),
+]);
+
 
 export const categories = pgTable('categories', {
   id: id(),

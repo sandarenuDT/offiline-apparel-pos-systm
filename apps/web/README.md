@@ -1,75 +1,42 @@
-# React + TypeScript + Vite
+# Darimac POS terminal
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The web app is a device- and employee-authenticated register for the Darimac POS API. Start the API and enter the register's device token on the sign-in screen before using the POS.
 
-Currently, two official plugins are available:
+The home screen is a dashboard with shortcuts to New Sale, Products, Inventory, Sales History, Customers, and Reports. Product and stock pages use the terminal's cached/API catalog. Sales reports summarize receipts cached on this register; server-side stock adjustments remain administrator-managed.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Run locally
 
-## React Compiler
+1. Configure the API environment and database as described in the repository README.
+2. From the repository root, run database migrations and start the API:
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+   ```sh
+   npm run db:migrate --workspace @darimac/api
+   npm run dev --workspace @darimac/api
+   ```
 
-## Expanding the ESLint configuration
+3. In another terminal, start the web app:
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+   ```sh
+   npm run dev --workspace web
+   ```
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+   Vite forwards `/api` requests to `http://localhost:8787` by default.
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+4. Open the Vite URL and enter the API address (if needed) and the device token issued for this register.
+5. On a store with no employee accounts, create the first Admin account. Otherwise sign in with an employee username and password.
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+## Employee access
 
-```
+The first account created through a valid device token is an Admin. Admins can add employees, assign Admin or Cashier roles, deactivate accounts, and reset passwords from the Employees dashboard tile. Cashiers can take sales, manage customers, view receipts, and use the sync queue; product, inventory, report, settings, and employee-management views are restricted to Admins.
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+Employee sessions are tied to the register and expire after 12 hours. Sign out revokes the online session. API routes for catalog, customers, receipts, and sync require both the device token and an active employee session.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Device token
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+The API requires a bearer device token for register identification. A fresh database seed prints the T1 and T2 device tokens once. If the database was already seeded and the token was not saved, an administrator must register a new device through the protected `/api/admin/devices` endpoint and save the returned token; the API stores only its hash. Apply database migrations before using employee sign-in so the `employees` and `employee_sessions` tables exist.
 
-```
+## Offline behavior
+
+The register caches catalog, stock, customers, and receipts in this browser. After an employee has signed in online, this browser stores a salted PBKDF2 verifier (not the password) so that employee can unlock the register offline. Each employee's offline authorization expires with the 12-hour server session. Offline access is local to this browser profile and cannot be treated as server-side authorization. Sales can be queued locally while offline; reconnect and sign in again if the server session has expired before syncing. Keep the same browser profile and device token so cached data and the local queue remain available.
+
+The **Percent** discount field accepts a normal percentage (0–100); the frontend converts it to the API's basis-point format. **Amount** discounts are entered in the store currency.

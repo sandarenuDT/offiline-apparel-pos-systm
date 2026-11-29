@@ -1,524 +1,1097 @@
-# Darimac POS – Architecture, Schema & Cost Document
+# Darimac POS – System Architecture
 
-**Project:** Offline-first Point of Sale for a boutique clothing shop
-**Stack:** TypeScript · React + Vite (PWA) · IndexedDB (Dexie.js) · Node.js (Hono) · PostgreSQL · Drizzle ORM
-**Scope:** 1 store · 2 POS terminals · ~4,000 product variants
-
----
-
-## 0. Design Principles
-
-1. **The shop must never stop selling.** A checkout never waits for the server. Every sale is committed to the device (IndexedDB) first; the cloud is updated afterwards.
-2. **A paid sale is a fact.** The customer has already paid, so the server records every sale and never rejects it because of stock levels.
-3. **Every write is idempotent.** Any request can be retried any number of times with the same result.
-4. **Append-only ledgers over editable numbers.** Stock and loyalty points are sums of immutable movements, so concurrent offline activity can never overwrite each other.
-5. **One source of truth for money logic.** Cart, discount, GST and promotion calculations live in a single shared TypeScript package used by both the browser and the server.
-6. **Money is stored as integer cents.** No floating-point rounding errors.
+**Project:** Darimac POS  
+**Architecture Type:** Offline-First Point of Sale System  
+**Frontend:** React + TypeScript + Vite  
+**Backend:** Node.js + Hono + TypeScript  
+**Database:** PostgreSQL  
+**Local Database:** IndexedDB + Dexie.js  
+**ORM:** Drizzle ORM  
+**Validation:** Zod  
+**Deployment:** Docker  
 
 ---
 
-## 1. Tech Stack & Offline Sync Engine
+# 1. Introduction
 
-### 1.1 Technology choices and why
+## 1.1 Purpose
 
-| Layer | Choice | Reason |
-|---|---|---|
-| Language | **TypeScript (everywhere)** | One language and one set of types across browser and server. Pricing, GST and promotion rules are written **once** and imported by both sides, so the till and the server can never disagree by a cent. |
-| Front-end | **React + Vite**, installable **PWA** (`vite-plugin-pwa` / Workbox) | Fast to build, small bundle, works on any non-Windows device (tablet, Mac, Linux, Chromebook). The service worker pre-caches the app shell so the POS **reloads cleanly with Wi-Fi off**. |
-| Local storage | **IndexedDB via Dexie.js** | Handles 4,000+ variants and thousands of receipts, supports indexes (SKU, barcode, name) for instant search, and supports multi-table transactions so a sale + stock deduction + outbox entry are saved atomically. `localStorage` was rejected (≈5 MB limit, synchronous, no transactions or indexes). |
-| Backend API | **Node.js + Hono** (TypeScript) | Tiny, fast, runs on any cheap container host. The API surface is small: catalog download, sync upload, health check, and a few admin endpoints. Validation with **Zod** schemas shared with the client. |
-| Cloud database | **PostgreSQL** (managed, e.g. Neon or Supabase) with **Drizzle ORM** | ACID transactions, `UNIQUE` constraints and `INSERT … ON CONFLICT` are exactly what the "zero duplicate receipts" guarantee needs, enforced **in the database**, not just in application code. Row-level locking makes concurrent stock updates safe. |
-| Testing | **Vitest** | Unit tests on the shared pricing module and integration tests proving idempotent sync (the same operation sent twice creates one receipt). |
+Darimac POS is an offline-first Point of Sale (POS) system designed for clothing retail businesses.
 
-**Alternatives considered**
+The system allows cashiers to perform daily sales operations, manage products, process payments, print receipts, and handle returns.
 
-- *CodeIgniter/PHP + MySQL:* workable, but it renders on the server and cannot work offline by itself, and the cart/GST logic would have to be written twice (PHP and JS), creating a risk of mismatch.
-- *Firebase/Firestore:* has built-in offline sync, but it is a black box: unique-receipt guarantees, ledger-style stock, and exactly how conflicts resolve are harder to control and to explain.
-- *Supabase-only (no custom API):* possible, but a custom sync endpoint gives full control over idempotency and per-operation transactions.
+A key requirement is that the POS must continue working even when the internet connection is unavailable.
 
-### 1.2 Repository layout (monorepo)
+Instead of depending on the backend for every operation, the POS terminal stores the required data locally and processes sales using its local database.
 
+When the internet connection becomes available again, the system automatically synchronizes pending operations with the backend.
+
+## 1.2 Main Objectives
+
+The system is designed to achieve the following objectives:
+
+1. Support sales operations without an internet connection.
+2. Maintain accurate product and variant information.
+3. Process cash and card payments.
+4. Generate unique receipts for every sale.
+5. Synchronize offline sales with the backend.
+6. Prevent duplicate sales during synchronization.
+7. Maintain accurate stock records.
+8. Support returns and void operations.
+9. Provide a simple and fast interface for cashiers.
+10. Support multiple POS devices connected to the same backend.
+
+## 1.3 System Scope
+
+The initial version includes:
+
+- Product and variant management.
+- Barcode and SKU-based product searching.
+- Shopping cart management.
+- Discount and promotion calculations.
+- Cash and card checkout.
+- Receipt generation and printing.
+- Sales history.
+- Returns and void operations.
+- Offline sales processing.
+- Automatic background synchronization.
+- Inventory tracking.
+- Basic administrative operations.
+
+Advanced features such as customer loyalty, advanced reporting, and integrations with external accounting systems can be introduced later.
+
+---
+
+# 2. High-Level Architecture
+
+Darimac POS follows an offline-first client-server architecture.
+
+The system contains three main layers:
+
+1. Frontend POS Application
+2. Backend API
+3. Central PostgreSQL Database
+
+Each POS terminal maintains its own local IndexedDB database.
+
+The local database stores the product catalog, completed receipts, pending operations, and synchronization metadata.
+
+The backend manages centralized business data and synchronizes information between POS terminals and the central database.
+
+## 2.1 Architecture Diagram
+
+```mermaid
+flowchart TB
+    subgraph POS["POS Terminal - React + Vite PWA"]
+        UI["POS User Interface"]
+        LOGIC["Sales and Checkout Logic"]
+        LOCAL["Dexie / IndexedDB"]
+        OUTBOX["Outbox Queue"]
+        SYNC["Synchronization Service"]
+
+        UI --> LOGIC
+        LOGIC --> LOCAL
+        LOGIC --> OUTBOX
+        OUTBOX --> SYNC
+        SYNC <--> LOCAL
+    end
+
+    subgraph SERVER["Backend - Node.js + Hono"]
+        API["REST API"]
+        AUTH["Device Authentication"]
+        SERVICES["Business Services"]
+        API --> AUTH
+        AUTH --> SERVICES
+    end
+
+    subgraph DATABASE["Central Database"]
+        DB[("PostgreSQL")]
+        LEDGER["Stock Ledger"]
+        RECEIPTS["Sales and Receipts"]
+    end
+
+    SYNC <-->|HTTPS / JSON| API
+    SERVICES <--> DB
+    SERVICES --> LEDGER
+    SERVICES --> RECEIPTS
 ```
-darimac-pos/
-├── ARCHITECTURE.md
-├── README.md
-├── package.json                 # npm workspaces
-├── packages/
-│   └── shared/                  # used by BOTH web and api
-│       └── src/
-│           ├── money.ts         # cents helpers, GST maths
-│           ├── pricing.ts       # cart totals, discounts, promotions engine
-│           ├── schemas.ts       # Zod: SaleOp, ReturnOp, SyncRequest/Response
-│           └── pricing.test.ts
-├── apps/
-│   ├── web/                     # React + Vite PWA
-│   │   ├── src/
-│   │   │   ├── db/              # Dexie schema, seed, queries
-│   │   │   ├── sync/            # outbox, sync loop, network detection
-│   │   │   ├── features/        # catalog, cart, checkout, receipt, returns
-│   │   │   └── components/      # SyncBadge, ScanInput, TenderPanel ...
-│   │   └── vite.config.ts       # PWA / service worker config
-│   └── api/                     # Hono + Drizzle
-│       ├── src/
-│       │   ├── routes/          # catalog.ts, sync.ts, health.ts, admin.ts
-│       │   ├── services/        # syncService.ts, stockService.ts
-│       │   ├── db/              # schema.ts, migrations/, seed.ts
-│       │   └── middleware/      # deviceAuth.ts
-│       └── Dockerfile
-└── scripts/
-    └── backup.sh                # pg_dump → object storage
+
+## 2.2 Architecture Responsibilities
+
+| Component | Responsibility |
+|---|---|
+| React + Vite | Provides the POS user interface |
+| PWA Service Worker | Caches application resources |
+| Dexie / IndexedDB | Stores local POS data |
+| Outbox Queue | Stores operations waiting for synchronization |
+| Sync Service | Synchronizes local operations with the backend |
+| Hono API | Handles HTTP requests |
+| Device Authentication | Validates registered POS devices |
+| Business Services | Processes sales, returns, and stock changes |
+| Drizzle ORM | Communicates with PostgreSQL |
+| PostgreSQL | Stores centralized business data |
+
+---
+
+# 3. Frontend Architecture
+
+The frontend is developed using React, TypeScript, and Vite.
+
+It is responsible for all cashier-facing operations and must remain functional when the network is unavailable.
+
+## 3.1 Main Responsibilities
+
+- Display the POS interface.
+- Search products by name, SKU, or barcode.
+- Manage the shopping cart.
+- Calculate totals and discounts.
+- Process checkout operations.
+- Generate receipts.
+- Print receipts.
+- Store completed sales locally.
+- Maintain pending synchronization operations.
+- Display online and offline status.
+
+## 3.2 Frontend Modules
+
+### A. Catalog Module
+
+Responsible for displaying and managing product information.
+
+Main functionality:
+
+- View products.
+- Search products.
+- Search by barcode.
+- Search by SKU.
+- View product variants.
+- View available sizes and colors.
+- Display product prices.
+
+Product information is downloaded from the backend and stored locally.
+
+This allows the cashier to search products without an internet connection.
+
+### B. POS Module
+
+Responsible for the main sales interface.
+
+Main functionality:
+
+- Scan product barcodes.
+- Search for products.
+- Add products to the cart.
+- Remove products from the cart.
+- Update quantities.
+- Calculate cart totals.
+
+The cart calculations use the shared pricing package to ensure consistent calculations.
+
+### C. Checkout Module
+
+Responsible for completing sales.
+
+Supported payment methods:
+
+- Cash
+- Card
+
+For cash payments, the system calculates the change due.
+
+For example:
+
+```text
+Subtotal:       5,000.00
+Discount:         500.00
+GST:              450.00
+------------------------
+Total:          4,950.00
+
+Cash Received:  5,000.00
+Change Due:        50.00
 ```
 
-### 1.3 High-level flow
+Once the cashier confirms the payment:
 
-```
- ┌───────────────────────── POS Terminal (browser PWA) ─────────────────────────┐
- │  Scan/Search → Cart → Checkout                                               │
- │        │                                                                     │
- │        ▼  ONE IndexedDB transaction (atomic)                                 │
- │  receipt + items + payment + local stock deduction + OUTBOX entry            │
- │        │                                                                     │
- │        ▼                                                                     │
- │  Sync loop (on 'online', every 15 s, on app start)                           │
- └────────┬─────────────────────────────────────────────────────────────────────┘
-          │  POST /api/sync   { ops: [...] }   (ordered, idempotent by op_id)
-          ▼
- ┌──────────── Hono API ────────────┐         ┌────────── PostgreSQL ──────────┐
- │ deviceAuth → Zod validate        │  ─────▶ │ receipts, receipt_items,       │
- │ syncService: 1 TX per operation  │         │ stock_movements, stock_levels, │
- │ → accepted | duplicate | error   │         │ sync_operations ...            │
- └──────────────────────────────────┘         └────────────────────────────────┘
-```
+1. Generate a unique sale ID.
+2. Generate a receipt number.
+3. Save the sale locally.
+4. Save the sale items.
+5. Add the sale operation to the outbox.
+6. Display the completed receipt.
 
-**Service-worker strategy.** The app shell (HTML, JS, CSS, fonts, icons) is **precached**, with an SPA navigation fallback to `index.html`, so a hard reload offline works. `/api/*` calls are never cached by the service worker: data lives in IndexedDB, and the application code decides when to talk to the server. The app also calls `navigator.storage.persist()` so the browser is much less likely to evict the IndexedDB data under storage pressure.
+The sale must be saved locally before attempting backend synchronization.
 
-**Detecting "online" correctly.** `navigator.onLine` only says whether there is *a network*, not whether the server is *reachable* (captive portals, dead Wi-Fi). The app therefore treats "online" as "`GET /api/health` answered within 3 seconds", checked on the browser `online`/`offline` events and every 15 seconds.
+### D. Receipt Module
 
-**Why a sync loop instead of Background Sync API?** The Background Sync API is not supported in Safari/iOS. An app-driven loop works on every browser, and the data is safe in IndexedDB regardless.
+Responsible for displaying and printing receipts.
 
-### 1.4 Sync architecture: how offline sales are queued
+The receipt contains:
 
-**Local (IndexedDB) tables**
+- Store information.
+- Receipt number.
+- Transaction date and time.
+- Product details.
+- Quantities.
+- Unit prices.
+- Discounts.
+- Taxes.
+- Payment method.
+- Total amount.
+
+Receipt printing uses a dedicated 80mm print stylesheet.
+
+Receipts must remain available even when the POS is offline.
+
+### E. Returns Module
+
+Responsible for processing returned products.
+
+The cashier searches for an existing receipt and selects the items to return.
+
+The system validates:
+
+- Whether the original receipt exists.
+- Whether the selected items belong to the receipt.
+- Whether the requested return quantity is valid.
+- Whether the items have already been returned.
+
+A return operation is stored locally and synchronized with the backend.
+
+---
+
+# 4. Local Database Architecture
+
+The frontend uses IndexedDB through Dexie.js.
+
+The local database is important because the application must work without depending on the backend.
+
+## 4.1 Local Database Responsibilities
+
+The local database stores:
+
+- Product catalog.
+- Product variants.
+- Completed receipts.
+- Receipt items.
+- Pending synchronization operations.
+- Synchronization metadata.
+
+## 4.2 Main Local Tables
 
 | Table | Purpose |
 |---|---|
-| `variants` | Local copy of the catalog (indexes: `sku`, `barcode`, `name`) plus `localStock`. |
-| `receipts`, `receiptItems`, `payments` | Every sale made on this device, plus the last 90 days of receipts pulled from the server so returns can be looked up offline. |
-| `returns` | Returns/voids created on this device. |
-| `outbox` | The sync queue: `{ opId, type: 'sale' \| 'return', payload, deviceSeq, status: 'pending' \| 'sending' \| 'synced' \| 'failed', attempts, lastError, createdAt }`. |
-| `meta` | `deviceId`, `storeId`, `nextDeviceSeq`, `catalogCursor`, `deviceToken`. |
+| products | Stores product information |
+| variants | Stores product sizes, colors, and SKUs |
+| receipts | Stores completed sales |
+| receiptItems | Stores individual sale items |
+| outbox | Stores operations waiting for synchronization |
+| meta | Stores synchronization information |
 
-**Checkout, the critical atomic step.** When the cashier taps Pay, the terminal generates:
+## 4.3 Local Database Flow
 
-- `receiptUuid` (UUID v4): the globally unique identity of the sale,
-- `opId` (UUID v4): the identity of the sync operation,
-- `deviceSeq`: a per-device, strictly increasing counter (guarantees chronological order),
-- a human-readable `receiptNo` such as `T1-20261127-0042` (device code + date + sequence).
-
-In **one Dexie transaction** it writes the receipt, line items, payment, deducts local stock, and appends an `outbox` row (`status = 'pending'`). Either everything is saved or nothing is, so a crash or battery death can never leave a half-recorded sale.
-
-**Pushing the queue**
-
-1. The sync loop reads `pending` rows ordered by `deviceSeq` ascending (chronological), marks them `sending`, and POSTs a batch of up to 20 operations.
-2. The server processes each operation in **its own database transaction** and returns a result per operation: `accepted`, `duplicate`, or `error` (with a code).
-3. The client marks a row `synced` **only** after `accepted` or `duplicate`.
-4. **Network or server failure (timeout, 5xx):** stop the batch, leave the rows `pending`, and retry with exponential backoff (2 s, 4 s, 8 s … capped at 60 s).
-5. **Return whose original sale is not yet on the server** (e.g. sold on the other terminal): the server answers `dependency_missing`. This is the **only** error the client skips past: it keeps that return in the queue and retries later, while continuing with other independent sales so one blocked item cannot stall the whole queue.
-6. **Validation error (4xx, bad data):** the row is marked `failed`, shown in the badge as "needs attention", and never silently dropped.
-7. After a successful push, the terminal **pulls** catalog deltas and refreshed stock, then recalculates local stock as `serverStock + pending local deltas`.
-
-The **Sync Status Badge** is driven live from the outbox and network state:
-`● Online · All synced` · `● Online · Syncing 4…` · `○ Offline` · `○ Offline · 4 unsynced receipts` · `⚠ 1 needs attention`.
-
-### 1.5 Guaranteeing zero duplicate receipts
-
-Duplicates are prevented at **three independent layers**:
-
-| Layer | Mechanism |
-|---|---|
-| **Client** | `receiptUuid` and `opId` are generated **once, at checkout, and persisted** in IndexedDB. A page refresh, re-render, or retry reuses the same IDs, so a retry is never a "new" sale. The Pay button is disabled the instant it is tapped to stop double-taps. On app start, any outbox rows left in `sending` (a crash mid-sync) are reset to `pending`. |
-| **API** | `sync_operations` has `op_id UUID PRIMARY KEY`. Inside the operation's transaction the server first runs `INSERT INTO sync_operations … ON CONFLICT (op_id) DO NOTHING RETURNING op_id`. If nothing is returned, the operation was already applied: the server replies `duplicate` with the stored result and changes nothing. |
-| **Database** | `receipts.receipt_uuid` is `UNIQUE`, and `(device_id, device_seq)` is `UNIQUE`. `stock_movements.movement_uuid` is `UNIQUE`, so stock can't be deducted twice. Even if two identical requests race each other, PostgreSQL physically cannot store the same receipt twice. |
-
-**Failure scenarios**
-
-| What happens | Result |
-|---|---|
-| Browser refreshes or the tab is closed mid-sync | Outbox is in IndexedDB. Unacknowledged rows are retried with the same `opId`; the server replies `duplicate` or processes it for the first time. One receipt. |
-| Server commits, but the connection drops **before the client receives the reply** (the classic case) | Client still shows the row as pending, retries, the server answers `duplicate`, client marks it synced. One receipt. |
-| Connection drops before the server received anything | The retry is simply the first successful attempt. One receipt. |
-| Server fails halfway through an operation | The transaction rolls back completely (including the `sync_operations` row), so the retry starts clean. No half-saved sale. |
-
-Server-side sequence per operation (single transaction):
-`insert sync_operations (dedupe gate) → insert receipt → items → payments → insert stock_movements → atomically update stock_levels → (loyalty/promotions audit) → store result_json → commit`.
-
-### 1.6 Conflict resolution: the "1 Medium / Black Linen Shirt" problem
-
-**Scenario:** the database shows 1 in stock. Terminal A and Terminal B each sell that shirt while offline. Both reconnect.
-
-**Policy: the sale always wins. Stock is allowed to go negative and is flagged for a human to resolve.**
-
-*Why:* the customer has paid and left with a receipt. Rejecting the sync would leave a real, paid sale missing from the books. The thing that is wrong is the **physical stock record** (a missed supplier scan or an unlogged return), not the sale.
-
-*How the schema makes it safe:*
-
-1. **Stock is a ledger.** `stock_movements` is append-only; each sale inserts a row with `qty_change = -1`. Current stock is the sum of movements.
-2. **Atomic cache update.** `stock_levels.qty_on_hand` is updated in the same transaction using a single atomic statement:
-   ```sql
-   INSERT INTO stock_levels (store_id, variant_id, qty_on_hand)
-   VALUES ($1, $2, $3)
-   ON CONFLICT (store_id, variant_id)
-   DO UPDATE SET qty_on_hand = stock_levels.qty_on_hand + EXCLUDED.qty_on_hand;
-   ```
-   It is **never** "read the number, subtract one, write it back", so two simultaneous syncs cannot overwrite each other. PostgreSQL's row lock serialises them.
-3. **Outcome.** Terminal A syncs: `1 → 0`. Terminal B syncs: `0 → -1`. Both receipts are `accepted`. No paid customer receipt is lost or rejected.
-4. **No `CHECK (qty_on_hand >= 0)`.** This is a deliberate decision, documented so it isn't mistaken for an oversight.
-5. **Flag, don't hide.** The `v_stock_discrepancies` view lists every variant with `qty_on_hand < 0`. The admin screen shows a "Stock discrepancy" alert. The owner does a physical count and posts a corrective `adjustment` movement (e.g. `+1`, "supplier delivery not scanned"). History is preserved; nothing is edited or deleted.
-6. **Convergence.** After syncing, each terminal refreshes its stock from the server, so both terminals show the same number again.
-
-At the till, selling an item whose local stock is ≤ 0 shows a non-blocking amber hint, "Stock shows 0. Sell anyway?", with **Continue** as the default, so the queue isn't held up by a data error.
-
----
-
-## 2. Apparel & POS Database Schema (PostgreSQL)
-
-**Conventions:** money in integer cents (`*_cents`), UUIDs for identities generated by devices, `TIMESTAMPTZ` (UTC), `TEXT + CHECK` for small enums. The Drizzle schema in `apps/api/src/db/schema.ts` mirrors this DDL.
-
-```sql
--- ============ STORES & DEVICES ============
-CREATE TABLE stores (
-  id           INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  code         TEXT NOT NULL UNIQUE,
-  name         TEXT NOT NULL,
-  address      TEXT,
-  currency     CHAR(3) NOT NULL DEFAULT 'AUD',
-  tax_rate_bp  INT NOT NULL DEFAULT 1000,             -- 10.00% GST in basis points
-  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE TABLE devices (                                -- one row per POS terminal
-  id              INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  store_id        INT NOT NULL REFERENCES stores(id),
-  code            TEXT NOT NULL UNIQUE,               -- T1, T2
-  token_hash      CHAR(64) NOT NULL,                  -- SHA-256 of the device token
-  is_active       BOOLEAN NOT NULL DEFAULT true,
-  last_seen_at    TIMESTAMPTZ
-);
-
--- ============ CATALOG: PARENT PRODUCTS & VARIANTS ============
-CREATE TABLE categories (
-  id    INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  name  TEXT NOT NULL UNIQUE                          -- Shirts, Dresses, Trousers, Accessories
-);
-
-CREATE TABLE products (                               -- parent, e.g. "Summer Tee"
-  id                INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  category_id       INT REFERENCES categories(id),
-  name              TEXT NOT NULL,
-  brand             TEXT,
-  description       TEXT,
-  base_price_cents  INT NOT NULL CHECK (base_price_cents >= 0),
-  is_active         BOOLEAN NOT NULL DEFAULT true,
-  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX idx_products_name ON products (lower(name));
-
-CREATE TABLE product_variants (                       -- the sellable unit: Summer Tee / Navy / L
-  id             INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  product_id     INT NOT NULL REFERENCES products(id),
-  sku            TEXT NOT NULL UNIQUE,                -- TEE-NV-L
-  barcode        TEXT UNIQUE,                         -- EAN/UPC (nullable)
-  size           TEXT NOT NULL,                       -- S, M, L, 32, One Size
-  color          TEXT NOT NULL,
-  price_cents    INT NOT NULL CHECK (price_cents >= 0),   -- retail, GST-inclusive
-  cost_cents     INT CHECK (cost_cents >= 0),
-  reorder_level  INT NOT NULL DEFAULT 0,
-  is_active      BOOLEAN NOT NULL DEFAULT true,       -- soft delete so deltas can carry removals
-  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (product_id, size, color)                    -- no duplicate size/colour combos
-);
-CREATE INDEX idx_variants_updated ON product_variants (updated_at);   -- delta catalog sync
-
--- ============ STOCK (per store: ledger + cache) ============
-CREATE TABLE stock_movements (                        -- append-only source of truth
-  id                BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  movement_uuid     UUID NOT NULL UNIQUE,             -- idempotency: never applied twice
-  store_id          INT NOT NULL REFERENCES stores(id),
-  variant_id        INT NOT NULL REFERENCES product_variants(id),
-  qty_change        INT NOT NULL,                     -- -1 sale, +1 return, +N delivery
-  reason            TEXT NOT NULL CHECK (reason IN
-                    ('sale','return','void','purchase','adjustment',
-                     'transfer_in','transfer_out','opening')),
-  ref_uuid          UUID,                             -- receipt_uuid / return_uuid
-  note              TEXT,
-  device_id         INT REFERENCES devices(id),
-  occurred_at       TIMESTAMPTZ NOT NULL,             -- time on the device
-  recorded_at       TIMESTAMPTZ NOT NULL DEFAULT now()  -- time the server saved it
-);
-CREATE INDEX idx_mov_store_variant ON stock_movements (store_id, variant_id);
-
-CREATE TABLE stock_levels (                           -- fast-read cache, updated atomically
-  store_id     INT NOT NULL REFERENCES stores(id),
-  variant_id   INT NOT NULL REFERENCES product_variants(id),
-  qty_on_hand  INT NOT NULL DEFAULT 0,                -- NO CHECK (>= 0), by design
-  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (store_id, variant_id)
-);
-
-CREATE VIEW v_stock_discrepancies AS
-  SELECT sl.store_id, sl.variant_id, v.sku, p.name, v.size, v.color, sl.qty_on_hand
-  FROM stock_levels sl
-  JOIN product_variants v ON v.id = sl.variant_id
-  JOIN products p         ON p.id = v.product_id
-  WHERE sl.qty_on_hand < 0;
-
--- ============ CUSTOMERS & LOYALTY (ready for later) ============
-CREATE TABLE customers (
-  id          INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  name        TEXT NOT NULL,
-  phone       TEXT UNIQUE,
-  email       TEXT UNIQUE,
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE TABLE loyalty_ledger (                         -- append-only points ledger
-  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  customer_id    INT NOT NULL REFERENCES customers(id),
-  points_change  INT NOT NULL,                        -- + earn, - redeem
-  reason         TEXT NOT NULL CHECK (reason IN ('earn','redeem','return_reversal','adjustment')),
-  ref_uuid       UUID,                                -- receipt_uuid or return_uuid
-  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (ref_uuid, reason)                           -- idempotent: points awarded once per receipt
-);
-
--- ============ PROMOTIONS (ready for BOGO) ============
-CREATE TABLE promotions (
-  id          INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  name        TEXT NOT NULL,
-  type        TEXT NOT NULL CHECK (type IN ('percent','fixed','bogo','bundle')),
-  rule_json   JSONB NOT NULL,   -- e.g. {"buy":1,"get":1,"discountPct":100,"scope":{"categoryId":2}}
-  starts_at   TIMESTAMPTZ,
-  ends_at     TIMESTAMPTZ,
-  store_id    INT REFERENCES stores(id),              -- NULL = all stores
-  is_active   BOOLEAN NOT NULL DEFAULT true
-);
-
--- ============ SALES / RECEIPTS ============
-CREATE TABLE receipts (
-  id                 BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  receipt_uuid       UUID NOT NULL UNIQUE,            -- zero-duplicate guarantee
-  receipt_no         TEXT NOT NULL UNIQUE,            -- human-friendly: T1-20261127-0042
-  store_id           INT NOT NULL REFERENCES stores(id),
-  device_id          INT NOT NULL REFERENCES devices(id),
-  device_seq         BIGINT NOT NULL,                 -- chronological order per terminal
-  customer_id        INT REFERENCES customers(id),
-  cashier_name       TEXT,
-  subtotal_cents     INT NOT NULL,                    -- before discount
-  discount_type      TEXT NOT NULL DEFAULT 'none' CHECK (discount_type IN ('none','percent','fixed')),
-  discount_value     INT NOT NULL DEFAULT 0,          -- percent*100 or cents
-  discount_cents     INT NOT NULL DEFAULT 0,          -- total discount applied
-  tax_cents          INT NOT NULL,                    -- GST portion (tax-inclusive pricing)
-  total_cents        INT NOT NULL,                    -- amount payable
-  status             TEXT NOT NULL DEFAULT 'completed'
-                     CHECK (status IN ('completed','partially_returned','returned','voided')),
-  created_at_device  TIMESTAMPTZ NOT NULL,            -- sale time on terminal
-  received_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (device_id, device_seq)
-);
-CREATE INDEX idx_receipts_store_date ON receipts (store_id, created_at_device);
-
-CREATE TABLE receipt_items (                          -- line items (snapshot at time of sale)
-  id                    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  receipt_id            BIGINT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
-  variant_id            INT NOT NULL REFERENCES product_variants(id),
-  sku_snapshot          TEXT NOT NULL,
-  name_snapshot         TEXT NOT NULL,                -- "Summer Tee – Navy – L"
-  qty                   INT NOT NULL CHECK (qty > 0),
-  unit_price_cents      INT NOT NULL,
-  line_discount_cents   INT NOT NULL DEFAULT 0,       -- promotion / line discount
-  promotion_id          INT REFERENCES promotions(id),
-  line_total_cents      INT NOT NULL,                 -- NET paid for this line, after ALL discounts
-  qty_returned          INT NOT NULL DEFAULT 0 CHECK (qty_returned <= qty)
-);
-CREATE INDEX idx_items_receipt ON receipt_items (receipt_id);
-
-CREATE TABLE payments (                               -- supports split tender later
-  id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  receipt_id      BIGINT NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
-  method          TEXT NOT NULL CHECK (method IN ('cash','card')),
-  amount_cents    INT NOT NULL,                       -- amount applied to the bill
-  tendered_cents  INT,                                -- cash handed over
-  change_cents    INT,                                -- change given
-  card_ref        TEXT
-);
-
--- ============ RETURNS / REFUNDS / VOIDS ============
-CREATE TABLE returns (
-  id                 BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  return_uuid        UUID NOT NULL UNIQUE,            -- idempotent like receipts
-  return_no          TEXT NOT NULL UNIQUE,
-  receipt_id         BIGINT NOT NULL REFERENCES receipts(id),
-  store_id           INT NOT NULL REFERENCES stores(id),
-  device_id          INT NOT NULL REFERENCES devices(id),
-  device_seq         BIGINT NOT NULL,
-  type               TEXT NOT NULL CHECK (type IN ('return','void')),   -- void = whole sale cancelled
-  reason             TEXT,
-  refund_method      TEXT NOT NULL CHECK (refund_method IN ('cash','card','store_credit')),
-  refund_cents       INT NOT NULL,
-  created_at_device  TIMESTAMPTZ NOT NULL,
-  received_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (device_id, device_seq)
-);
-
-CREATE TABLE return_items (
-  id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  return_id        BIGINT NOT NULL REFERENCES returns(id) ON DELETE CASCADE,
-  receipt_item_id  BIGINT NOT NULL REFERENCES receipt_items(id),
-  variant_id       INT NOT NULL REFERENCES product_variants(id),
-  qty              INT NOT NULL CHECK (qty > 0),
-  refund_cents     INT NOT NULL,
-  restock          BOOLEAN NOT NULL DEFAULT true      -- false if damaged: no stock restored
-);
-
--- ============ SYNC IDEMPOTENCY ============
-CREATE TABLE sync_operations (                        -- one row per applied outbox operation
-  op_id        UUID PRIMARY KEY,
-  device_id    INT NOT NULL REFERENCES devices(id),
-  op_type      TEXT NOT NULL CHECK (op_type IN ('sale','return')),
-  result_json  JSONB,                                 -- replayed on duplicate
-  applied_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+```mermaid
+flowchart TD
+    A["Cashier adds products"] --> B["Calculate cart total"]
+    B --> C["Confirm checkout"]
+    C --> D["Save receipt in IndexedDB"]
+    D --> E["Create outbox operation"]
+    E --> F["Display receipt"]
+    F --> G["Synchronization service"]
 ```
 
-**Key design notes**
+## 4.4 Important Local Database Rule
 
-- **Parent / variant split.** `products` holds what is shared (name, brand, category); `product_variants` is what is scanned and sold (SKU, barcode, size, colour, price). `UNIQUE (product_id, size, color)` prevents accidental duplicate variants.
-- **Snapshots on receipts.** `receipt_items` copies SKU, name and price at the time of sale, so later price changes never alter historical receipts.
-- **Correct refunds after discounts.** `line_total_cents` is the *net amount actually paid* for that line (after line promotions and the share of any cart-level discount). A return refunds `line_total_cents × returnedQty / qty` (the shared package allocates the cart discount across lines using largest-remainder rounding, so the lines always add up exactly to the receipt total). This avoids refunding more than the customer paid.
-- **Partial returns.** `qty_returned` and `receipts.status` allow returning 1 of 3 items. The server rejects a return where `qty_returned + qty > qty`.
-- **Returns restore stock** with a `+qty` movement (`reason = 'return'`), unless `restock = false` (damaged item). A **void** is a return of every line on the receipt.
-- **Tax.** Shelf prices are GST-inclusive (Australian convention). GST = `round(total_cents × taxRateBp / (10000 + taxRateBp))`, which is `total ÷ 11` at 10%. The store's `tax_rate_bp` makes this configurable, and the single implementation lives in `packages/shared/src/money.ts`.
+A completed sale must never depend on a successful API request.
 
-### 2.1 API surface
+The local transaction must complete before the application attempts synchronization.
 
-| Endpoint | Purpose |
+If the browser closes or the network disconnects, the completed sale must still exist in IndexedDB.
+
+The receipt and its corresponding outbox operation should be saved in the same IndexedDB transaction to prevent a receipt from being created without a synchronization record.
+
+---
+
+# 5. Backend Architecture
+
+The backend uses Node.js, Hono, and TypeScript.
+
+It provides REST APIs for communication between POS terminals and the central database.
+
+## 5.1 Backend Responsibilities
+
+- Authenticate POS devices.
+- Provide product catalog information.
+- Receive sales operations.
+- Process returns and void operations.
+- Update inventory.
+- Maintain stock history.
+- Prevent duplicate operations.
+- Provide synchronization responses.
+- Handle administrative operations.
+
+## 5.2 Backend Layers
+
+The backend follows a simple layered architecture.
+
+```mermaid
+flowchart TD
+    A["HTTP Request"] --> B["Hono Routes"]
+    B --> C["Middleware"]
+    C --> D["Business Services"]
+    D --> E["Drizzle ORM"]
+    E --> F[("PostgreSQL")]
+    F --> E
+    E --> D
+    D --> G["API Response"]
+```
+
+### Routes Layer
+
+Handles incoming HTTP requests.
+
+Examples:
+
+- `/api/health`
+- `/api/catalog`
+- `/api/receipts`
+- `/api/sync`
+- `/api/admin`
+
+Routes should remain small and should not contain complex business logic.
+
+### Middleware Layer
+
+Handles common request processing.
+
+Responsibilities:
+
+- Device authentication.
+- Request validation.
+- Rate limiting.
+- Error handling.
+
+### Services Layer
+
+Contains business logic.
+
+Examples:
+
+- `syncService.ts`
+- `stockService.ts`
+- `loyaltyService.ts`
+
+Services communicate with the database through Drizzle ORM.
+
+### Database Layer
+
+Responsible for database configuration, schemas, and migrations.
+
+PostgreSQL is the central source of truth for synchronized business data.
+
+---
+
+# 6. Shared Business Logic
+
+The `packages/shared` directory contains logic used by both the frontend and backend.
+
+This avoids maintaining separate implementations of important business rules.
+
+## 6.1 Shared Modules
+
+| File | Responsibility |
 |---|---|
-| `GET /api/health` | Tiny ping used for real connectivity detection. |
-| `GET /api/catalog?since=<cursor>` | Catalog delta (products, variants, active promotions) + this store's stock levels. The first call (no cursor) returns everything (~1 MB, ~200 KB gzipped for 4,000 variants). The client re-requests with a short overlap window and upserts by ID, so no row is missed. |
-| `GET /api/receipts?since=<cursor>` | Recent receipts (last 90 days) so returns can be looked up offline. |
-| `POST /api/sync` | Upload a batch of ordered sale/return operations; returns a result per `opId`. |
-| `GET /api/admin/discrepancies`, `POST /api/admin/stock-adjustments` | Owner tools: review negative stock and post corrections. |
+| money.ts | Currency calculations using integer cents |
+| pricing.ts | Cart totals, discounts, GST, and promotions |
+| schemas.ts | Zod validation schemas |
+| types.ts | Shared TypeScript types |
+| index.ts | Public exports |
 
-All `/api/*` calls carry a per-device bearer token (only its SHA-256 hash is stored). CORS allows only the front-end origin.
+## 6.2 Money Calculations
 
----
+All monetary calculations should use integer minor currency units rather than floating-point arithmetic.
 
-## 3. Deployment & Monthly Cost Breakdown
+For example:
 
-### 3.1 Production setup (1 store, 2 terminals, ~4,000 variants)
+```typescript
+const price = 1500; // LKR 15.00
+const quantity = 2;
 
-**Sizing reality check.** 4,000 variants is about 1 MB of JSON (~200 KB compressed), downloaded once per terminal and then only as small deltas. Two terminals at ~300 receipts/day produce roughly 9,000 receipts per month, which is trivial for PostgreSQL (well under 100 MB per year). Small plans are enough.
-
-```
- POS terminals (2×, installed PWA, work offline)
-        │  HTTPS
-        ├──────────────► Static front-end host (Cloudflare Pages / Netlify)
-        │                  global CDN, auto-HTTPS, free tier
-        │
-        └──────────────► API container (Render / Fly.io / Railway)
-                           Node.js + Hono, always-on, auto-HTTPS
-                                  │
-                                  ▼
-                           Managed PostgreSQL (Neon / Supabase)
-                                  │
-   GitHub Actions (nightly cron) ─┴─► pg_dump → gzip → Backblaze B2 / Cloudflare R2
+const total = price * quantity;
 ```
 
-- **Frontend hosting.** The built PWA is static files on a CDN. After the first visit, the service worker serves it from the device cache, so the terminals don't depend on the host to run the shop. *Note:* some "hobby" plans (e.g. Vercel Hobby) are for non-commercial use only; because this is a real business, use a host whose free tier permits commercial use (Cloudflare Pages or Netlify) or a paid plan.
-- **Backend.** A single small always-on Node container. An always-on instance is chosen over a free tier that "sleeps", so the first sync after a quiet period isn't delayed by a cold start. The offline-first design tolerates delay either way.
-- **Database.** Managed PostgreSQL with automatic point-in-time recovery, plus our own nightly dump (below).
-- **Security.** HTTPS everywhere, per-device tokens, Zod validation on every request, rate limiting on `/api/sync`, secrets only in environment variables (never in Git), least-privilege DB user.
-- **Deploys.** Push to `main` → CI runs tests → the host builds and deploys; migrations run with `drizzle-kit migrate`.
+The application must define one consistent currency representation throughout the frontend, backend, and database.
 
-### 3.2 Line-by-line monthly estimate (USD)
+Currency formatting should be handled separately from monetary calculations.
 
-*Prices are approximate list prices at the time of writing; verify them on each provider's pricing page before committing.*
+## 6.3 Pricing Engine
 
-| # | Item | Provider (example) | Est. USD / month |
-|---|---|---|---|
-| 1 | Frontend hosting (static PWA, CDN, HTTPS) | Cloudflare Pages or Netlify, free tier | **$0** |
-| 2 | Backend API (Node container, always-on, 512 MB) | Render Starter (Fly.io/Railway ≈ $3–7) | **~$7** |
-| 3 | Managed PostgreSQL (< 0.5 GB data) | Neon / Supabase, free tier | **$0** |
-| 4 | Bandwidth / egress | Within included free allowances (real use < 5 GB/month) | **$0** |
-| 5 | Backup #1: automatic provider point-in-time recovery | Included with the database plan | **$0** |
-| 6 | Backup #2: automated daily off-site `pg_dump` | GitHub Actions cron (free minutes) → Backblaze B2 / Cloudflare R2 (first 10 GB free; dump < 100 MB) | **~$0** |
-| 7 | Domain name | ~$12 / year | **~$1** |
-| 8 | Uptime monitoring and alerts | UptimeRobot free | **$0** |
-| | **Expected total** | | **≈ $8 / month** |
-| | If the DB outgrows the free tier (longer PITR retention, more storage, no auto-pause) | Neon paid usage-based plan or Supabase Pro | **+ ~$5 to $25** |
-| | **Worst case within cap** | | **≈ $15–25 / month** |
+The pricing module calculates:
 
-### 3.3 How costs stay between $0 and $25 while remaining reliable
+- Subtotal.
+- Item discounts.
+- Cart discounts.
+- Promotions.
+- GST.
+- Final payable amount.
 
-- **The client does the heavy lifting.** Search, cart maths, receipts and returns all run locally in IndexedDB, so the server only handles small batched sync calls and delta downloads. Very little compute and bandwidth is needed, so entry-level tiers are enough.
-- **Reliability comes from the offline design, not expensive infrastructure.** If the API, database or internet is down for hours, the shop keeps trading and syncs later. Paying for "five nines" hosting would not improve the shop's real availability.
-- **Two independent backups.** (1) The managed database's automatic point-in-time recovery restores quickly after a mistake. (2) A nightly `pg_dump` to object storage in a *different* provider's account protects against losing the database account itself. Retention: 14 daily + 6 weekly copies. A restore drill is on the monthly checklist, because an untested backup is not a backup. Since stock and loyalty are append-only ledgers, a restored database can also be audited against terminal outboxes.
-- **Pay only for what protects the business.** The one paid item in the baseline is the always-on API. Free tiers are used where they have no effect on trading (static hosting, monitoring, backup storage).
-- **Headroom for growth.** The remaining budget covers upgrading the database plan, or a second store. Neither requires re-architecting.
-- **$0 demo option.** For the assignment demo, free tiers on every layer (including a free API instance that may sleep) give a fully working public URL at $0; the production setup above is what I'd recommend for live trading.
+Both frontend and backend use the same pricing rules.
+
+The backend must still validate financial values before accepting a sale.
 
 ---
 
-## 4. Business Empathy & Long-Term Scalability
+# 7. Offline-First Architecture
 
-### 4.1 Shop floor reality: checkout under 10 seconds, with fewer mistakes
+Offline functionality is one of the most important features of Darimac POS.
 
-**Decision 1: Scan-first checkout where the sale never waits on the network.**
-The scan/search box is permanently focused. A barcode scanner (which "types" the code and presses Enter) adds the item instantly, and scanning it again just increments the quantity, with a short beep and a highlight on the cart line, so the cashier never reaches for the mouse. Name search matches against IndexedDB (not the network) and shows large, tappable results with size, colour and stock. Because the sale is committed to the device and only synced later, **Wi-Fi dropping changes nothing for the cashier or the queue**. Target: under 1 second per scan and about 2–4 seconds from tapping Pay to the receipt, comfortably inside the 10-second budget.
+The application must not stop working when the internet connection is lost.
 
-**Decision 2: A guarded, one-tap payment screen.**
-The tender screen shows the total in very large type with an **Exact** button and quick-note buttons ($10 / $20 / $50 / $100), and **calculates the change due automatically**, so there is no mental arithmetic under pressure. The **Pay button locks on the first tap** (the receipt ID is already fixed), so a nervous double-tap can't create two receipts. Risky actions need deliberate confirmation: discounts over a threshold (e.g. 20%) and voids ask for a manager PIN, and removing a line is a single confirm tap. Costly mistakes are made hard; routine steps stay fast.
+## 7.1 Offline Operation
 
-Supporting details: touch targets of at least 48 px, a permanent Sync Badge so staff never wonder whether sales are safe, and a plain-language offline banner ("You're offline. Sales are saved and will sync automatically").
+When the POS is online:
 
-### 4.2 Future-proofing: second store, BOGO and loyalty without a rewrite
+1. The application downloads the product catalog.
+2. Product information is stored in IndexedDB.
+3. The cashier performs sales operations.
+4. Sales are saved locally.
+5. The synchronization service sends operations to the backend.
 
-**Second store (shared catalog, separate stock).** Already supported by the schema:
+When the POS is offline:
 
-- `stores` exists, and every `device`, `receipt`, `return`, `stock_movement` and `stock_level` carries `store_id` from day one.
-- `products` and `product_variants` are global (the shared catalog); stock is per store via `stock_levels (store_id, variant_id)`.
-- A terminal's device token maps to its store, so `/api/catalog` returns *the shared catalog + that store's stock only*.
-- Moving stock between stores is two ledger rows (`transfer_out` at A, `transfer_in` at B). No schema change.
-- Opening the store is mostly data: add a `stores` row, register its devices, load opening stock with `opening` movements. Reports filter or group by `store_id`; tax rate and currency are already per store.
+1. The cashier continues using the locally stored catalog.
+2. Products can be searched by name, SKU, and barcode.
+3. Sales are calculated locally.
+4. Completed sales are saved in IndexedDB.
+5. Operations are added to the outbox.
+6. Synchronization waits until the backend becomes reachable.
 
-**BOGO and other promotions.**
+## 7.2 Online and Offline States
 
-- The `promotions` table stores rules as JSON validated by a Zod discriminated union (`percent | fixed | bogo | bundle`). A new promotion is a new row; a new promotion *type* is one new evaluator function in `packages/shared/src/pricing.ts`.
-- The cart already prices through one function, `priceCart(lines, discount, promotions)`. Today it applies manual percent/fixed discounts; BOGO is another rule evaluator that discounts the qualifying lines (e.g. the cheapest of each pair free). Checkout, UI and receipt don't change.
-- Active promotions are downloaded with the catalog and cached in IndexedDB, so promotions **work offline**.
-- The *same* function runs on the server during sync for audit. `receipt_items.promotion_id` and `line_discount_cents` record what applied. If the server's result differs from the terminal's, the sale is still accepted and the difference is logged for the owner (consistent with "a paid sale is a fact"). Using one shared module makes such differences rare.
+The POS displays its current connection status.
 
-**Customer loyalty program.**
+Possible states:
 
-- `customers` and `loyalty_ledger` already exist. The ledger is **append-only**, like stock: balance is `SUM(points_change)`, so concurrent offline sales cannot corrupt it.
-- *Identify:* the cashier attaches a customer by phone number (the customer list is cached in IndexedDB for offline lookup). `receipts.customer_id` is already in the schema.
-- *Earn:* points are calculated **server-side at sync time** from `total_cents` (e.g. 1 point per $1) and written idempotently via `UNIQUE (ref_uuid, reason)`, so a retry never awards points twice.
-- *Redeem:* offline redemption is allowed up to the cached balance and recorded as a ledger debit. If two terminals redeem the same points offline, the balance can dip below zero and is flagged for review, the same "never reject a paid sale, flag it" philosophy as stock.
-- *Returns:* a return writes a `return_reversal` ledger row to claw back earned points.
-- Tiers (Silver/Gold) and birthday offers can be added as rules on top of the same ledger.
+- Online
+- Offline
+- Syncing
+- Pending synchronization
+- Synchronization failed
 
-**Why this isn't a rewrite:** the logic lives in separate modules (`packages/shared`, `syncService`, `stockService`, feature folders on the front-end) instead of inside UI components or route handlers, and the data model is already store-aware and ledger-based.
+A successful browser network connection does not necessarily mean the backend is available.
+
+Therefore, the application checks `/api/health` to verify actual backend connectivity.
+
+## 7.3 Important Offline Limitation
+
+Offline sales can be completed using locally available catalog data.
+
+However, stock information may become outdated when multiple POS devices sell the same products simultaneously.
+
+The system should therefore treat local stock as an estimate while offline.
+
+The backend validates and records stock movements when operations synchronize.
+
+The initial system allows negative stock to avoid rejecting legitimate sales merely because a device has outdated stock information.
 
 ---
 
-## 5. Known Limitations & Trade-offs
+# 8. Synchronization Architecture
 
-- **First load needs internet once per terminal.** A terminal must be opened online once (to install the PWA and download the catalog) before it can run offline. This goes on the setup checklist.
-- **Returns for receipts issued on the *other* terminal while both are offline** can't be found until one of them syncs. Each terminal caches the last 90 days of receipts on every sync, so most returns work offline. The fallback is a manual "no-receipt return" flagged for owner review.
-- **Local stock is an estimate while offline.** A terminal only knows its own sales until it syncs. The discrepancy workflow in section 1.6 is the safety net.
-- **Browser storage can be cleared by a user or OS.** Mitigations: `navigator.storage.persist()`, an installed PWA, keeping the outbox small by syncing promptly, and a warning banner if unsynced receipts exist when the user tries to clear data or log out.
-- **Card payments** record the method and reference only in this MVP. A real EFTPOS/Stripe Terminal integration is a later step, and the offline policy for cards (store-and-forward limits, liability) would need to be agreed with the owner and the payment provider.
-- **Printing** uses the browser print dialog with an 80 mm thermal-width stylesheet (`@media print`); the receipt page renders from IndexedDB, so it prints offline too. Silent printing to ESC/POS hardware (WebUSB or a small local print agent) is a future step.
-- **Clock drift.** `created_at_device` is used for reporting, but ordering relies on `device_seq`, never on the device clock.
-- **Single API instance and database region.** Simple and cheap, with the cloud side as a single point of failure for *syncing only*, not for trading. Mitigated by the offline-first terminals and two independent backups; read replicas or a larger managed plan are the next step if the business grows.
+The synchronization service transfers locally stored operations to the backend.
+
+It uses an Outbox Pattern.
+
+## 8.1 Outbox Pattern
+
+Whenever a sale or return is completed, the frontend creates an operation in the outbox.
+
+Each operation contains:
+
+- Unique operation ID.
+- Device ID.
+- Operation type.
+- Operation payload.
+- Creation timestamp.
+- Synchronization status.
+
+Example:
+
+```json
+{
+  "operationId": "uuid-123",
+  "deviceId": "device-001",
+  "type": "SALE",
+  "createdAt": "2026-11-28T10:00:00Z",
+  "status": "PENDING",
+  "payload": {
+    "receiptNumber": "POS-000001",
+    "total": 495000
+  }
+}
+```
+
+The amount in this example is represented in minor currency units.
+
+## 8.2 Synchronization Flow
+
+```mermaid
+sequenceDiagram
+    participant POS as POS Terminal
+    participant DB as IndexedDB
+    participant Sync as Sync Service
+    participant API as Backend API
+    participant PG as PostgreSQL
+
+    POS->>DB: Save completed sale
+    POS->>DB: Add operation to outbox
+    Sync->>DB: Find pending operations
+    Sync->>API: POST /api/sync
+    API->>PG: Process operation
+    PG-->>API: Transaction committed
+    API-->>Sync: Operation acknowledged
+    Sync->>DB: Mark operation as synced
+```
+
+## 8.3 Synchronization Rules
+
+1. Every operation must have a unique ID.
+2. Operations must be processed in chronological order per device.
+3. The client must not delete pending operations before receiving acknowledgment.
+4. Failed operations must remain available for retry.
+5. Duplicate operations must not create duplicate sales.
+6. The backend must process each operation transactionally.
+7. The frontend must update the outbox status after successful acknowledgment.
+
+## 8.4 Retry Mechanism
+
+The synchronization service uses retry logic with exponential backoff.
+
+Example:
+
+```text
+First failure:  2 seconds
+Second failure: 4 seconds
+Third failure:  8 seconds
+Fourth failure: 16 seconds
+```
+
+A maximum retry delay should be configured to prevent excessive requests.
+
+Temporary failures should be retried automatically.
+
+Permanent business validation errors should be marked as failed and shown to an administrator for review rather than retried indefinitely.
+
+---
+
+# 9. Idempotency and Duplicate Prevention
+
+Idempotency ensures that the same operation can be submitted multiple times without creating duplicate records.
+
+This is essential because network failures can occur after the backend commits a transaction but before the POS receives the response.
+
+## 9.1 Example
+
+Suppose a POS sends a sale operation.
+
+The backend successfully saves the sale, but the response is lost.
+
+The POS does not know whether the operation succeeded and sends it again.
+
+Without idempotency, the backend could create two receipts.
+
+With idempotency:
+
+1. The backend receives the operation ID.
+2. It checks whether the operation has already been processed.
+3. If it has, the backend returns the previous result.
+4. No duplicate receipt is created.
+
+## 9.2 Database Protection
+
+The backend must enforce a unique constraint on the operation ID.
+
+The operation record, receipt, receipt items, and stock movements must be handled within an appropriate database transaction.
+
+Idempotency must be guaranteed by the database, not only by checking application memory.
+
+---
+
+# 10. Inventory Architecture
+
+Inventory is managed centrally by the backend.
+
+The system uses a stock ledger to record every stock movement.
+
+## 10.1 Stock Ledger
+
+The stock ledger stores historical inventory movements.
+
+Examples:
+
+- Sale.
+- Customer return.
+- Stock adjustment.
+- Stock received.
+- Damaged stock.
+
+Each movement records:
+
+- Product variant ID.
+- Quantity change.
+- Movement type.
+- Reference operation ID.
+- Timestamp.
+- Device or user information where applicable.
+
+## 10.2 Stock Levels
+
+The `stock_levels` table stores the current stock quantity for each product variant.
+
+The stock ledger stores the history of how that quantity changed.
+
+For example:
+
+```text
+Initial Stock:       20
+Sale:                 -2
+Sale:                 -3
+Customer Return:      +1
+Stock Adjustment:     +5
+------------------------
+Current Stock:       21
+```
+
+## 10.3 Inventory Rules
+
+1. Every stock change must have a corresponding ledger entry.
+2. Stock changes must be processed transactionally.
+3. Sale synchronization must not create duplicate stock movements.
+4. Returns must reference the original sale.
+5. Negative stock is allowed in the initial implementation.
+6. Stock levels must be updated atomically.
+
+---
+
+# 11. API Architecture
+
+The backend exposes REST APIs for communication with POS terminals.
+
+All endpoints use JSON unless otherwise specified.
+
+## 11.1 Health API
+
+```http
+GET /api/health
+```
+
+Purpose:
+
+- Check backend availability.
+- Verify database connectivity.
+- Support frontend connectivity checks.
+
+## 11.2 Catalog API
+
+```http
+GET /api/catalog
+GET /api/catalog?since=2026-11-28T10:00:00Z
+```
+
+Purpose:
+
+- Download the product catalog.
+- Download updated products.
+- Synchronize product and variant information.
+
+The `since` parameter supports incremental catalog updates.
+
+## 11.3 Receipts API
+
+```http
+GET /api/receipts
+GET /api/receipts?since=2026-11-28T10:00:00Z
+```
+
+Purpose:
+
+- Retrieve receipt information.
+- Support sales history.
+- Support receipt lookup for returns.
+
+Access to receipt data must be restricted to authorized devices and users.
+
+## 11.4 Synchronization API
+
+```http
+POST /api/sync
+```
+
+Purpose:
+
+- Receive pending operations.
+- Process sales.
+- Process returns.
+- Return operation acknowledgments.
+- Report validation failures.
+
+## 11.5 Admin API
+
+```http
+GET  /api/admin/discrepancies
+POST /api/admin/stock-adjustments
+```
+
+Purpose:
+
+- Review stock discrepancies.
+- Perform stock adjustments.
+- Support administrative inventory management.
+
+All administrative endpoints require appropriate authorization.
+
+---
+
+# 12. Database Architecture
+
+PostgreSQL is the central database.
+
+Drizzle ORM manages database communication and schema definitions.
+
+The database is designed around stores, devices, products, sales, and inventory.
+
+## 12.1 Main Database Tables
+
+| Table | Purpose |
+|---|---|
+| stores | Stores retail store information |
+| devices | Registered POS devices |
+| products | Product information |
+| variants | Product size, color, SKU, and barcode |
+| receipts | Completed sales |
+| receipt_items | Individual sale items |
+| operations | Processed synchronization operations |
+| stock_levels | Current inventory quantities |
+| stock_ledger | Inventory movement history |
+| returns | Return transaction information |
+| return_items | Returned sale items |
+
+Additional tables can be introduced when advanced features are implemented.
+
+## 12.2 Database Relationships
+
+```mermaid
+erDiagram
+    STORES ||--o{ DEVICES : has
+    STORES ||--o{ RECEIPTS : records
+    PRODUCTS ||--o{ VARIANTS : contains
+    VARIANTS ||--o{ RECEIPT_ITEMS : sold_as
+    RECEIPTS ||--|{ RECEIPT_ITEMS : contains
+    VARIANTS ||--|| STOCK_LEVELS : tracks
+    VARIANTS ||--o{ STOCK_LEDGER : records
+    RECEIPTS ||--o{ RETURNS : referenced_by
+    RETURNS ||--o{ RETURN_ITEMS : contains
+    DEVICES ||--o{ OPERATIONS : submits
+```
+
+The actual Drizzle schema and migrations define the exact columns, constraints, and relationships.
+
+---
+
+# 13. Security Architecture
+
+Security is important because multiple POS terminals communicate with the same backend.
+
+## 13.1 Device Authentication
+
+Every registered POS device receives a device token.
+
+The frontend includes the token in API requests.
+
+Example:
+
+```http
+Authorization: Bearer DEVICE_TOKEN
+```
+
+The backend validates the token before processing protected requests.
+
+Device tokens must be stored securely and should not be included in source code or committed to Git.
+
+## 13.2 API Security
+
+The backend should implement:
+
+- HTTPS communication.
+- Device authentication.
+- Request validation using Zod.
+- Rate limiting.
+- CORS configuration.
+- Secure environment variable management.
+- Authorization for administrative operations.
+
+## 13.3 Data Validation
+
+All incoming operations must be validated on the backend.
+
+Frontend validation improves usability, but it must never be treated as a security boundary.
+
+---
+
+# 14. Progressive Web Application
+
+The frontend is configured as a Progressive Web Application.
+
+This allows the POS application to be installed on supported devices.
+
+## 14.1 Service Worker
+
+The service worker caches the frontend application resources.
+
+This allows the application interface to load when the internet connection is unavailable.
+
+The service worker should cache application assets and avoid caching sensitive authenticated API responses without an explicit caching policy.
+
+## 14.2 PWA Features
+
+- Installable application.
+- Offline application shell.
+- Cached frontend assets.
+- Local database storage.
+- Background synchronization attempts while the application is running.
+
+The application must not depend exclusively on Background Sync because browser support and execution timing vary.
+
+The application should also trigger synchronization when it starts, when connectivity returns, and periodically while it is active.
+
+---
+
+# 15. Backup and Recovery Architecture
+
+The backend uses PostgreSQL as the central data store.
+
+Database backups are important to protect sales and inventory information.
+
+## 15.1 Backup Process
+
+The backup process uses `pg_dump`.
+
+```mermaid
+flowchart TD
+    A["Scheduled Backup"] --> B["Run pg_dump"]
+    B --> C["Compress Backup"]
+    C --> D["Upload to Object Storage"]
+    D --> E["Verify Upload"]
+    E --> F["Backup Completed"]
+```
+
+## 15.2 Backup Strategy
+
+The initial implementation supports:
+
+- Nightly database backups.
+- Gzip compression.
+- Upload to Backblaze B2 or Cloudflare R2.
+- Backup verification.
+- Retention policies.
+
+A successful backup process must verify that the backup file was uploaded correctly.
+
+## 15.3 Recovery
+
+The backup can be restored to a PostgreSQL database using the appropriate PostgreSQL restore procedure.
+
+Regular restoration tests should be performed to ensure backups are usable.
+
+---
+
+# 16. Deployment Architecture
+
+The backend runs as a Docker container.
+
+PostgreSQL runs as a separate database service.
+
+The frontend is built as static assets and can be hosted using a suitable static web server or hosting provider.
+
+## 16.1 Deployment Components
+
+| Component | Deployment |
+|---|---|
+| Frontend | Static web hosting |
+| Backend | Docker container |
+| Database | PostgreSQL |
+| Backups | Object storage |
+| CI/CD | GitHub Actions |
+
+## 16.2 Environment Configuration
+
+Environment variables are used to configure the backend.
+
+Example:
+
+```env
+NODE_ENV=production
+PORT=3000
+
+DATABASE_URL=postgresql://user:password@localhost:5432/darimac_pos
+
+DEVICE_TOKEN_SECRET=replace_with_secure_secret
+
+CORS_ORIGIN=https://pos.example.com
+```
+
+Actual production secrets must be configured through a secure environment or secrets manager.
+
+---
+
+# 17. Testing Strategy
+
+Testing is important to ensure that sales and inventory operations remain reliable.
+
+## 17.1 Shared Package Tests
+
+Test:
+
+- Money calculations.
+- Tax calculations.
+- Discounts.
+- Promotions.
+- Cart totals.
+
+## 17.2 Frontend Tests
+
+Test:
+
+- Product searching.
+- Barcode input.
+- Cart operations.
+- Checkout.
+- Receipt generation.
+- Offline sales.
+- Outbox creation.
+- Synchronization status.
+
+## 17.3 Backend Tests
+
+Test:
+
+- Device authentication.
+- API validation.
+- Sale processing.
+- Return processing.
+- Stock updates.
+- Database transactions.
+- Idempotency.
+
+## 17.4 Critical Test Cases
+
+| Test Case | Expected Result |
+|---|---|
+| Complete a sale online | Sale saved and synchronized |
+| Complete a sale offline | Sale saved locally |
+| Restore internet connection | Pending sale synchronizes |
+| Send the same operation twice | Only one sale is created |
+| Backend becomes unavailable | Operation remains pending |
+| Return a valid sale item | Return is recorded |
+| Return the same quantity twice | Duplicate return is prevented |
+| Sell more than available stock | Sale is accepted under the initial negative-stock policy |
+
+---
+
+# 18. CI/CD Architecture
+
+GitHub Actions is used for automated quality checks.
+
+## 18.1 CI Workflow
+
+The CI workflow runs when code is pushed or a pull request is created.
+
+It performs:
+
+1. Dependency installation.
+2. TypeScript type checking.
+3. ESLint validation.
+4. Unit tests.
+5. Backend tests.
+6. Build verification.
+
+## 18.2 Backup Workflow
+
+The backup workflow runs on a scheduled basis.
+
+It performs:
+
+1. Connect to PostgreSQL.
+2. Generate a database dump.
+3. Compress the dump.
+4. Upload it to object storage.
+5. Verify the uploaded backup.
+
+---
+
+# 19. Important Architecture Decisions
+
+| Decision | Reason |
+|---|---|
+| React + Vite | Fast and maintainable frontend |
+| IndexedDB + Dexie | Reliable local data storage |
+| Offline-first architecture | Sales can continue without internet |
+| Outbox Pattern | Prevents losing pending operations |
+| Unique operation IDs | Prevents duplicate transactions |
+| PostgreSQL | Reliable relational database |
+| Drizzle ORM | Type-safe database access |
+| Hono | Lightweight backend framework |
+| Zod | Shared request validation |
+| Shared package | Avoids duplicate business logic |
+| Stock ledger | Maintains inventory history |
+| Docker | Consistent backend deployment |
+
+---
+
+# 20. Future Improvements
+
+The initial version focuses on reliable sales, inventory, and offline synchronization.
+
+Future improvements may include:
+
+- Customer management.
+- Customer loyalty points.
+- Advanced promotions.
+- Supplier management.
+- Purchase orders.
+- Advanced sales reports.
+- Multi-store reporting.
+- Role-based access control.
+- Audit logs.
+- Accounting integrations.
+- Centralized device management.
+
+These features should be introduced without making the initial architecture unnecessarily complicated.
+
+---
+
+# 21. Final Architecture Summary
+
+Darimac POS uses an offline-first architecture where each POS terminal can operate independently using its local database.
+
+The frontend handles product searching, cart management, checkout, and receipt generation.
+
+The local database stores completed sales and pending operations.
+
+The synchronization service transfers these operations to the backend when the backend becomes reachable.
+
+The backend validates every operation, processes it transactionally, prevents duplicates through idempotency, and updates the central PostgreSQL database.
+
+Inventory is maintained using a stock ledger and atomic stock-level updates.
+
+The overall architecture is designed to provide:
+
+- Reliable offline sales.
+- Accurate centralized records.
+- Safe synchronization.
+- Duplicate transaction prevention.
+- Maintainable code.
+- Support for multiple POS devices.
+- A foundation for future business features.
+
+**The main architectural principle is simple: A POS sale must be completed and safely stored locally first. Backend synchronization happens afterward and must never be required to complete the sale.**
